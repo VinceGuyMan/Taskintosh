@@ -33,6 +33,54 @@ final class RunningAppWatcherTests: XCTestCase {
         XCTAssertEqual(itemWithPIDOnly.resolveApp()?.processIdentifier, app.processIdentifier)
     }
 
+    func testTaskItemProcessResolutionIgnoresHostileDisplayMetadata() {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.processIdentifier > 0 }) else {
+            return
+        }
+
+        let hostileNames = ["\"", "\\", "\n", "--", "\u{2028}", "\u{0001}"]
+        for name in hostileNames {
+            let item = TaskItem(
+                id: "hostile-metadata-test",
+                title: name,
+                pid: app.processIdentifier,
+                bundleIdentifier: app.bundleIdentifier,
+                runningApp: app
+            )
+            XCTAssertEqual(item.resolveApp()?.processIdentifier, app.processIdentifier)
+        }
+    }
+
+    func testTaskItemProcessResolutionRejectsIdentityMismatch() throws {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: {
+            $0.processIdentifier > 0 && $0.bundleIdentifier != nil
+        }) else {
+            return
+        }
+        let bundleIdentifier = try XCTUnwrap(app.bundleIdentifier)
+
+        let item = TaskItem(
+            id: "identity-mismatch-test",
+            title: app.localizedName ?? "App",
+            pid: app.processIdentifier,
+            bundleIdentifier: "invalid.\(bundleIdentifier)",
+            runningApp: app
+        )
+        XCTAssertNil(item.resolveApp())
+    }
+
+    func testRunningAppControlsDoNotUseAppleScript() throws {
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let watcherURL = repositoryRoot
+            .appendingPathComponent("Sources/TaskintoshKit/Engine/RunningAppWatcher.swift")
+        let source = try String(contentsOf: watcherURL, encoding: .utf8)
+
+        XCTAssertFalse(source.contains("NSAppleScript"))
+    }
+
     func testAccessibilityBridgeSafeFallback() {
         let bridge = WindowAccessibilityBridge.shared
         // On headless / sandbox / test environments without explicit TCC grant,

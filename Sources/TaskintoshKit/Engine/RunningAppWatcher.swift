@@ -94,20 +94,11 @@ public final class RunningAppWatcher: ObservableObject {
         guard let app = item.resolveApp() else { return }
 
         // 1. Accessibility API unminimization (if granted)
-        let appRef = AXUIElementCreateApplication(app.processIdentifier)
-        var value: AnyObject?
-        if AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &value) == .success,
-           let windows = value as? [AXUIElement] {
-            for window in windows {
-                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-                // Also raise window to front
-                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-            }
-        }
+        setWindowsMinimized(false, for: app.processIdentifier, raise: true)
 
         // 2. Unhide if hidden
-        if app.isHidden {
-            app.unhide()
+        if app.isHidden && !app.unhide() {
+            setApplicationHidden(false, for: app.processIdentifier)
         }
 
         // 3. Activate application ignoring other apps
@@ -121,35 +112,6 @@ public final class RunningAppWatcher: ObservableObject {
             NSWorkspace.shared.openApplication(at: bundleURL, configuration: config, completionHandler: nil)
         }
 
-        // 5. AppleScript reopen fallback: macOS Dock invokes 'reopen' on minimized apps
-        if let name = app.localizedName {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let script = """
-                tell application id "\(app.bundleIdentifier ?? "")"
-                    reopen
-                    activate
-                end tell
-                """
-                var error: NSDictionary?
-                NSAppleScript(source: script)?.executeAndReturnError(&error)
-                if error != nil {
-                    // Fallback to localized process name in System Events
-                    let sysScript = """
-                    tell application "System Events"
-                        tell process "\(name)"
-                            set visible to true
-                            set frontmost to true
-                            repeat with w in (every window whose value of attribute "AXMinimized" is true)
-                                set value of attribute "AXMinimized" of w to false
-                            end repeat
-                        end tell
-                    end tell
-                    """
-                    NSAppleScript(source: sysScript)?.executeAndReturnError(nil)
-                }
-            }
-        }
-
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             self?.refreshRunningApps()
         }
@@ -161,22 +123,12 @@ public final class RunningAppWatcher: ObservableObject {
 
         // If Accessibility is enabled, minimize windows via AXUIElement
         if WindowAccessibilityBridge.shared.isAccessibilityTrusted {
-            let appRef = AXUIElementCreateApplication(app.processIdentifier)
-            var value: AnyObject?
-            if AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &value) == .success,
-               let windows = value as? [AXUIElement] {
-                for window in windows {
-                    AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-                }
-            }
+            setWindowsMinimized(true, for: app.processIdentifier)
         }
 
         // Primary hide, with fallback if macOS blocks app.hide()
-        if !app.hide() {
-            if let name = app.localizedName {
-                let script = "tell application \"System Events\" to set visible of process \"\(name)\" to false"
-                NSAppleScript(source: script)?.executeAndReturnError(nil)
-            }
+        if !app.hide() && WindowAccessibilityBridge.shared.isAccessibilityTrusted {
+            setApplicationHidden(true, for: app.processIdentifier)
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -198,24 +150,35 @@ public final class RunningAppWatcher: ObservableObject {
         for item in taskItems {
             guard let app = item.resolveApp() else { continue }
             if WindowAccessibilityBridge.shared.isAccessibilityTrusted {
-                let appRef = AXUIElementCreateApplication(app.processIdentifier)
-                var value: AnyObject?
-                if AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &value) == .success,
-                   let windows = value as? [AXUIElement] {
-                    for window in windows {
-                        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-                    }
-                }
+                setWindowsMinimized(true, for: app.processIdentifier)
             }
-            if !app.hide() {
-                if let name = app.localizedName {
-                    let script = "tell application \"System Events\" to set visible of process \"\(name)\" to false"
-                    NSAppleScript(source: script)?.executeAndReturnError(nil)
-                }
+            if !app.hide() && WindowAccessibilityBridge.shared.isAccessibilityTrusted {
+                setApplicationHidden(true, for: app.processIdentifier)
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.refreshRunningApps()
         }
+    }
+
+    private func setWindowsMinimized(_ minimized: Bool, for pid: pid_t, raise: Bool = false) {
+        let appRef = AXUIElementCreateApplication(pid)
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return }
+
+        let minimizedValue: CFBoolean = minimized ? kCFBooleanTrue : kCFBooleanFalse
+        for window in windows {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, minimizedValue)
+            if raise {
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            }
+        }
+    }
+
+    private func setApplicationHidden(_ hidden: Bool, for pid: pid_t) {
+        let appRef = AXUIElementCreateApplication(pid)
+        let hiddenValue: CFBoolean = hidden ? kCFBooleanTrue : kCFBooleanFalse
+        AXUIElementSetAttributeValue(appRef, kAXHiddenAttribute as CFString, hiddenValue)
     }
 }

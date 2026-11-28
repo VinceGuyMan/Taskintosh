@@ -34,12 +34,24 @@ public struct TaskItem: Identifiable, Equatable, Hashable {
         self.runningApp = runningApp
     }
 
-    /// Resolves the NSRunningApplication handle, falling back to PID lookup if needed.
+    /// Resolves the original NSRunningApplication, using PID lookup only when no handle was retained.
     public func resolveApp() -> NSRunningApplication? {
-        if let app = runningApp, !app.isTerminated {
+        if let app = runningApp {
+            guard !app.isTerminated,
+                  app.processIdentifier == pid,
+                  matchesExpectedIdentity(app) else { return nil }
             return app
         }
-        return NSRunningApplication(processIdentifier: pid)
+
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              matchesExpectedIdentity(app) else { return nil }
+        return app
+    }
+
+    private func matchesExpectedIdentity(_ app: NSRunningApplication) -> Bool {
+        guard let bundleIdentifier else { return true }
+        return app.bundleIdentifier == bundleIdentifier
     }
 
     public static func == (lhs: TaskItem, rhs: TaskItem) -> Bool {
