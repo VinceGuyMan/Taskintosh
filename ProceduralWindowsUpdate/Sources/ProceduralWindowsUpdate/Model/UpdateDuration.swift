@@ -17,7 +17,9 @@ public enum UpdateDuration: Equatable, Sendable, Codable, Hashable {
         case .short: return 12.0
         case .normal: return 28.0
         case .theatrical: return 65.0
-        case .custom(let seconds): return max(4.0, seconds)
+        case .custom(let seconds):
+            // Bound both the wall-clock target and the generated timeline's size.
+            return seconds.isFinite ? min(300.0, max(4.0, seconds)) : 28.0
         }
     }
 
@@ -27,7 +29,7 @@ public enum UpdateDuration: Equatable, Sendable, Codable, Hashable {
         case .short: return "Short (~12s)"
         case .normal: return "Normal (~28s)"
         case .theatrical: return "Theatrical (~65s)"
-        case .custom(let seconds): return String(format: "Custom (%.1fs)", seconds)
+        case .custom: return String(format: "Custom (%.1fs)", targetDurationSeconds)
         }
     }
 
@@ -37,7 +39,7 @@ public enum UpdateDuration: Equatable, Sendable, Codable, Hashable {
         case .short: return 0.6
         case .normal: return 1.0
         case .theatrical: return 2.2
-        case .custom(let seconds): return max(0.4, seconds / 28.0)
+        case .custom: return max(0.4, targetDurationSeconds / 28.0)
         }
     }
 }

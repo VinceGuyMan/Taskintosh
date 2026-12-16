@@ -90,6 +90,14 @@ Controls physical sizing, margins, and taskbar placement.
 | `taskButtonMaxWidth` | Number | `160` | Maximum button width when few apps are open |
 | `trayPadding` | Number | `3` | Internal padding around system tray items |
 
+Layout dimensions must be finite. The taskbar height is 16–256 points. Button
+widths are 1–512 points, and the minimum task width cannot exceed the maximum.
+An explicit Start button height is 1 point through the taskbar height. Item
+spacing, horizontal padding, and tray padding are 0–64 points. Vertical padding
+must leave at least 1 point of content height, and the corner radius can be at
+most half the taskbar height. A package with a missing or invalid layout uses
+the default layout.
+
 ---
 
 ### `theme.json` (Optional)

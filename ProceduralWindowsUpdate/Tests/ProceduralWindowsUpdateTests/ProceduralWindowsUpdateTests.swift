@@ -26,6 +26,15 @@ final class ProceduralWindowsUpdateTests: XCTestCase {
         XCTAssertEqual(session1.allSteps.map(\.overallProgress), session2.allSteps.map(\.overallProgress))
     }
 
+    func testCustomDurationUsesRequestedPacing() {
+        let duration = UpdateDuration.custom(seconds: 42)
+        let session = engine.generateSession(era: .win95, duration: duration, seed: 42)
+
+        XCTAssertEqual(duration.targetDurationSeconds, 42)
+        XCTAssertEqual(duration.stepCountMultiplier, 1.5)
+        XCTAssertEqual(session.allSteps.last?.overallProgress, 1.0)
+    }
+
     // 2. Distinct Seeds
     func testDistinctSeeds() {
         let session1 = engine.generateSession(era: .win95, seed: 100)
