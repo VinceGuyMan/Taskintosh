@@ -86,9 +86,17 @@ Controls physical sizing, margins, and taskbar placement.
 | `paddingVertical` | Number | `2` | Vertical margin inside the taskbar |
 | `startButtonWidth` | Number | `54` | Width allocated for the Start button |
 | `startButtonHeight` | Number | `null` | Optional height override for the Start button |
-| `taskButtonMinWidth` | Number | `40` | Minimum button width when many apps are open |
+| `taskButtonMinWidth` | Number | `130`, capped at the maximum | Minimum button width when many apps are open |
 | `taskButtonMaxWidth` | Number | `160` | Maximum button width when few apps are open |
 | `trayPadding` | Number | `3` | Internal padding around system tray items |
+
+Layout dimensions must be finite. The taskbar height is 16–256 points. Button
+widths are 1–512 points, and the minimum task width cannot exceed the maximum.
+An explicit Start button height is 1 point through the taskbar height. Item
+spacing, horizontal padding, and tray padding are 0–64 points. Vertical padding
+must leave at least 1 point of content height, and the corner radius can be at
+most half the taskbar height. A package with a missing or invalid layout uses
+the default layout.
 
 ---
 

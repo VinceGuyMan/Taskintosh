@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import SwiftUI
 import TaskintoshKit
@@ -682,7 +683,57 @@ func exportEraSnapshots(outputDirPath: String) {
     print("========================================================")
 
     let outputDir = URL(fileURLWithPath: outputDirPath)
-    try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+    do {
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+    } catch {
+        print("❌ Could not create snapshot directory: \(error)")
+        exit(1)
+    }
+
+    let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+    let outputFD = open(outputDir.path, directoryFlags)
+    guard outputFD >= 0 else {
+        print("❌ Could not open snapshot directory.")
+        exit(1)
+    }
+
+    func openSnapshotSubdirectory(_ name: String) -> Int32 {
+        // Names are fixed by the exporter. An existing entry must open as a real directory.
+        if mkdirat(outputFD, name, 0o755) != 0 && errno != EEXIST { return -1 }
+        return openat(outputFD, name, directoryFlags)
+    }
+
+    let startMenuFD = openSnapshotSubdirectory("start_menus")
+    let updateFD = openSnapshotSubdirectory("updates")
+    let flyoutFD = openSnapshotSubdirectory("flyouts")
+    var writeFailed = false
+
+    func writeSnapshot(_ data: Data, named name: String, in directoryFD: Int32) {
+        do {
+            guard directoryFD >= 0,
+                  !name.isEmpty, name != ".", name != "..",
+                  !name.utf8.contains(where: { $0 == 0 || $0 == 47 || $0 == 92 }) else {
+                throw POSIXError(.EINVAL)
+            }
+
+            // Use the opened directory for both operations. Renaming replaces an existing
+            // directory entry without opening its target, including a symlink or hard link.
+            let temporaryName = ".snapshot-\(UUID().uuidString)"
+            let fileFD = openat(directoryFD, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+            guard fileFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            defer { _ = unlinkat(directoryFD, temporaryName, 0) }
+            let file = FileHandle(fileDescriptor: fileFD, closeOnDealloc: true)
+            try file.write(contentsOf: data)
+            try file.close()
+            guard renameat(directoryFD, temporaryName, directoryFD, name) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            print("✔ Snapshot saved: \(name)")
+        } catch {
+            writeFailed = true
+            print("❌ Could not write snapshot \(String(reflecting: name)): \(error)")
+        }
+    }
 
     let eraManager = EraManager.shared
     eraManager.reloadAvailableEras()
@@ -753,13 +804,7 @@ func exportEraSnapshots(outputDirPath: String) {
             continue
         }
 
-        let fileURL = outputDir.appendingPathComponent("\(era.manifest.id).png")
-        do {
-            try pngData.write(to: fileURL)
-            print("✔ Visual snapshot saved: \(fileURL.lastPathComponent) (\(Int(width))x\(Int(height))px)")
-        } catch {
-            print("❌ Error writing snapshot: \(error)")
-        }
+        writeSnapshot(pngData, named: "\(era.manifest.id).png", in: outputFD)
     }
 
     // Also export an overflow scenario snapshot for Windows 95
@@ -774,9 +819,7 @@ func exportEraSnapshots(outputDirPath: String) {
         let taskView = TaskbarView(frame: frame)
 
         if let pngData = renderViewToPNG(view: taskView, frame: frame) {
-            let fileURL = outputDir.appendingPathComponent("overflow_windows95.png")
-            try? pngData.write(to: fileURL)
-            print("✔ Overflow snapshot saved: overflow_windows95.png")
+            writeSnapshot(pngData, named: "overflow_windows95.png", in: outputFD)
         }
     }
 
@@ -792,87 +835,71 @@ func exportEraSnapshots(outputDirPath: String) {
         let taskView = TaskbarView(frame: frame)
 
         if let pngData = renderViewToPNG(view: taskView, frame: frame) {
-            let fileURL = outputDir.appendingPathComponent("overflow_windowsxp.png")
-            try? pngData.write(to: fileURL)
-            print("✔ Overflow snapshot saved: overflow_windowsxp.png")
+            writeSnapshot(pngData, named: "overflow_windowsxp.png", in: outputFD)
         }
     }
 
     // Also export Start Menu Snapshots
-    let startMenuOutputDir = outputDir.appendingPathComponent("start_menus")
-    try? FileManager.default.createDirectory(at: startMenuOutputDir, withIntermediateDirectories: true)
-
     let win95Menu = Windows95MenuView()
     win95Menu.frame = NSRect(x: 0, y: 0, width: 216, height: 276)
     if let data = renderViewToPNG(view: win95Menu, frame: win95Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows95.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows95.png"))
-        print("✔ Start menu snapshot saved: menu_windows95.png")
+        writeSnapshot(data, named: "menu_windows95.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows95.png", in: outputFD)
     }
 
     let winXPMenu = WindowsXPMenuView()
     winXPMenu.frame = NSRect(x: 0, y: 0, width: 384, height: 450)
     if let data = renderViewToPNG(view: winXPMenu, frame: winXPMenu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windowsxp.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windowsxp.png"))
-        print("✔ Start menu snapshot saved: menu_windowsxp.png")
+        writeSnapshot(data, named: "menu_windowsxp.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windowsxp.png", in: outputFD)
     }
 
     let win7Menu = Windows7MenuView()
     win7Menu.frame = NSRect(x: 0, y: 0, width: 420, height: 480)
     if let data = renderViewToPNG(view: win7Menu, frame: win7Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows7.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows7.png"))
-        print("✔ Start menu snapshot saved: menu_windows7.png")
+        writeSnapshot(data, named: "menu_windows7.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows7.png", in: outputFD)
     }
 
     let win8Menu = Windows8MenuView()
     win8Menu.isWindows81Override = false
     win8Menu.frame = NSRect(x: 0, y: 0, width: 700, height: 470)
     if let data = renderViewToPNG(view: win8Menu, frame: win8Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows8.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows8.png"))
-        print("✔ Start menu snapshot saved: menu_windows8.png")
+        writeSnapshot(data, named: "menu_windows8.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows8.png", in: outputFD)
     }
 
     let win81Menu = Windows8MenuView()
     win81Menu.isWindows81Override = true
     win81Menu.frame = NSRect(x: 0, y: 0, width: 700, height: 470)
     if let data = renderViewToPNG(view: win81Menu, frame: win81Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows81.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows81.png"))
-        print("✔ Start menu snapshot saved: menu_windows81.png")
+        writeSnapshot(data, named: "menu_windows81.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows81.png", in: outputFD)
     }
 
     let win10Menu = Windows10MenuView()
     win10Menu.frame = NSRect(x: 0, y: 0, width: 620, height: 490)
     if let data = renderViewToPNG(view: win10Menu, frame: win10Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows10.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows10.png"))
-        print("✔ Start menu snapshot saved: menu_windows10.png")
+        writeSnapshot(data, named: "menu_windows10.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows10.png", in: outputFD)
     }
 
     let win11Menu = Windows11MenuView()
     win11Menu.frame = NSRect(x: 0, y: 0, width: 560, height: 600)
     if let data = renderViewToPNG(view: win11Menu, frame: win11Menu.frame) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("menu_windows11.png"))
-        try? data.write(to: outputDir.appendingPathComponent("menu_windows11.png"))
-        print("✔ Start menu snapshot saved: menu_windows11.png")
+        writeSnapshot(data, named: "menu_windows11.png", in: startMenuFD)
+        writeSnapshot(data, named: "menu_windows11.png", in: outputFD)
     }
 
     // Win95 Find Dialog snapshot
     let findWin = Win95FindDialog.shared.window!
     if let contentView = findWin.contentView,
        let data = renderViewToPNG(view: contentView, frame: contentView.bounds) {
-        try? data.write(to: startMenuOutputDir.appendingPathComponent("find_dialog_windows95.png"))
-        try? data.write(to: outputDir.appendingPathComponent("find_dialog_windows95.png"))
-        print("✔ Find dialog snapshot saved: find_dialog_windows95.png")
+        writeSnapshot(data, named: "find_dialog_windows95.png", in: startMenuFD)
+        writeSnapshot(data, named: "find_dialog_windows95.png", in: outputFD)
     }
 
     // Also export Fake Windows Update Dialog Snapshots for all 8 supported eras
-    let updateOutputDir = outputDir.appendingPathComponent("updates")
-    try? FileManager.default.createDirectory(at: updateOutputDir, withIntermediateDirectories: true)
-
     let updateEras: [(era: WindowsEra, filename: String)] = [
         (.win95, "update_windows95.png"),
         (.winXP, "update_windowsxp.png"),
@@ -908,53 +935,45 @@ func exportEraSnapshots(outputDirPath: String) {
         let updateView = FakeUpdateWindowView(controller: ctrl)
         let size = item.era.windowSize
         if let data = renderSwiftUIViewToPNG(rootView: updateView, size: size) {
-            try? data.write(to: updateOutputDir.appendingPathComponent(item.filename))
-            try? data.write(to: outputDir.appendingPathComponent(item.filename))
-            print("✔ Windows Update dialog snapshot saved: \(item.filename) (\(Int(size.width))x\(Int(size.height))px)")
+            writeSnapshot(data, named: item.filename, in: updateFD)
+            writeSnapshot(data, named: item.filename, in: outputFD)
         } else {
             print("❌ FAILED to render update snapshot: \(item.filename)")
         }
     }
 
-        // Also export Flyout Snapshots
-    let flyoutOutputDir = outputDir.appendingPathComponent("flyouts")
-    try? FileManager.default.createDirectory(at: flyoutOutputDir, withIntermediateDirectories: true)
-
+    // Also export Flyout Snapshots
     for era in eraManager.availableEras {
         let vFlyout = VolumeFlyoutFactory.makeFlyout(for: era)
         if let data = renderViewToPNG(view: vFlyout, frame: vFlyout.frame) {
             let name = "volume_\(era.manifest.id).png"
-            try? data.write(to: flyoutOutputDir.appendingPathComponent(name))
-            print("✔ Flyout snapshot saved: \(name)")
+            writeSnapshot(data, named: name, in: flyoutFD)
         }
 
         let cFlyout = ClockFlyoutFactory.makeFlyout(for: era)
         if let data = renderViewToPNG(view: cFlyout, frame: cFlyout.frame) {
             let name = "clock_\(era.manifest.id).png"
-            try? data.write(to: flyoutOutputDir.appendingPathComponent(name))
-            print("✔ Flyout snapshot saved: \(name)")
+            writeSnapshot(data, named: name, in: flyoutFD)
         }
         let bFlyout = BatteryFlyoutFactory.makeFlyout(for: era)
         if let data = renderViewToPNG(view: bFlyout, frame: bFlyout.frame) {
             let name = "battery_\(era.manifest.id).png"
-            try? data.write(to: flyoutOutputDir.appendingPathComponent(name))
-            print("✔ Flyout snapshot saved: \(name)")
+            writeSnapshot(data, named: name, in: flyoutFD)
         }
 
         let nFlyout = NetworkFlyoutFactory.makeFlyout(for: era)
         if let data = renderViewToPNG(view: nFlyout, frame: nFlyout.frame) {
             let name = "network_\(era.manifest.id).png"
-            try? data.write(to: flyoutOutputDir.appendingPathComponent(name))
-            print("✔ Flyout snapshot saved: \(name)")
+            writeSnapshot(data, named: name, in: flyoutFD)
         }
     }
 
     let qsFlyout = QuickSettingsFlyoutView()
     if let data = renderViewToPNG(view: qsFlyout, frame: qsFlyout.frame) {
-        try? data.write(to: flyoutOutputDir.appendingPathComponent("quicksettings_flyout.png"))
-        print("✔ Flyout snapshot saved: quicksettings_flyout.png")
+        writeSnapshot(data, named: "quicksettings_flyout.png", in: flyoutFD)
     }
 
     print("\nVisual snapshot generation complete.")
-    exit(0)
+    [flyoutFD, updateFD, startMenuFD, outputFD].filter { $0 >= 0 }.forEach { _ = close($0) }
+    exit(writeFailed ? 1 : 0)
 }

@@ -201,11 +201,43 @@ final class AppUpdateServiceTests: XCTestCase {
 
         switch result {
         case .fallbackToGitHub(let url, let reason):
-            XCTAssertEqual(url.absoluteString, "https://github.com/VinceGuyMan/Taskintosh/releases/tag/v9.9.9")
+            XCTAssertEqual(url, AppUpdateConfig.standard.gitHubReleasesWebURL)
             XCTAssertTrue(reason.contains("does not have a downloadable package attached"))
         default:
             XCTFail("Expected fallbackToGitHub, got \(result)")
         }
+    }
+
+    @MainActor
+    func testPackagedReleaseOffersManualUpdateWhenVerificationIsUnavailable() async throws {
+        let service = AppUpdateService()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        service.urlSession = URLSession(configuration: config)
+
+        let release = GitHubRelease(
+            id: 1, tagName: "v2.0.0", name: "Taskintosh 2.0.0",
+            htmlUrl: "https://example.invalid/releases/tag/v2.0.0",
+            body: nil, draft: false, prerelease: false,
+            assets: [
+                GitHubReleaseAsset(
+                    id: 2, name: "Taskintosh.zip", contentType: "application/zip", size: 512,
+                    browserDownloadUrl: "https://example.invalid/releases/download/v2.0.0/Taskintosh.zip"
+                )
+            ]
+        )
+        MockURLProtocol.mockResponseData = try JSONEncoder().encode([release])
+        MockURLProtocol.mockStatusCode = 200
+
+        let result = await service.checkAndApplyUpdate(forceReinstall: true, openBrowserOnFallback: false)
+
+        XCTAssertEqual(
+            result,
+            .fallbackToGitHub(
+                url: AppUpdateConfig.standard.gitHubReleasesWebURL,
+                reason: UpdateError.releaseVerificationUnavailable.localizedDescription
+            )
+        )
     }
 
     @MainActor

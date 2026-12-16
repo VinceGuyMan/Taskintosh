@@ -166,6 +166,7 @@ public enum UpdateError: LocalizedError, Equatable {
     case appBundleNotFound
     case destinationNotWritable(path: String)
     case invalidDownloadURL
+    case releaseVerificationUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -179,6 +180,8 @@ public enum UpdateError: LocalizedError, Equatable {
             return "Destination path is not writable: \(path)."
         case .invalidDownloadURL:
             return "Download URL is invalid."
+        case .releaseVerificationUnavailable:
+            return "Automatic installation is unavailable until release authenticity and app identity can be verified."
         }
     }
 }
@@ -333,58 +336,13 @@ public final class AppUpdateService: ObservableObject {
         """
     }
 
-    /// Downloads the package from downloadURL, extracts to a staging area, replaces app at targetAppURL, and relaunches.
+    /// Fails before downloading until a trusted release and app identity verifier is available.
     public func downloadAndInstall(
         from downloadURL: URL,
         targetAppURL: URL,
         fallbackURL: URL
     ) async throws {
-        var request = URLRequest(url: downloadURL)
-        request.setValue("Taskintosh-App", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 60.0
-
-        let (tempLocalURL, _) = try await urlSession.download(for: request)
-
-        let stagingDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TaskintoshUpdate-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-
-        let zipPath = stagingDir.appendingPathComponent("update.zip")
-        try FileManager.default.moveItem(at: tempLocalURL, to: zipPath)
-
-        let extractedAppURL = try extractPackage(zipURL: zipPath, destinationDirectory: stagingDir)
-
-        // Check if destination directory is writable
-        let targetParent = targetAppURL.deletingLastPathComponent()
-        if !FileManager.default.isWritableFile(atPath: targetParent.path) &&
-           !FileManager.default.isWritableFile(atPath: targetAppURL.path) {
-            throw UpdateError.destinationNotWritable(path: targetAppURL.path)
-        }
-
-        let currentPID = ProcessInfo.processInfo.processIdentifier
-        let scriptContent = buildRelaunchScript(
-            currentPID: currentPID,
-            sourceAppURL: extractedAppURL,
-            targetAppURL: targetAppURL,
-            stagingDirURL: stagingDir,
-            fallbackURL: fallbackURL
-        )
-
-        let scriptURL = stagingDir.appendingPathComponent("relaunch.sh")
-        try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [scriptURL.path]
-        try process.run()
-
-        if terminateAppOnRelaunch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                NSApplication.shared.terminate(nil)
-                exit(0)
-            }
-        }
+        throw UpdateError.releaseVerificationUnavailable
     }
 
     /// Initiates checking and applying an update. If no package or error, falls back to the GitHub releases page.
@@ -413,11 +371,11 @@ public final class AppUpdateService: ObservableObject {
             return .fallbackToGitHub(url: fallbackURL, reason: "No published releases found.")
         }
 
-        let releaseURL = URL(string: latestRelease.htmlUrl) ?? config.gitHubReleasesWebURL
+        let releaseURL = config.gitHubReleasesWebURL
         let remoteVersion = SemanticVersion(string: latestRelease.tagName)
         let localVersion = SemanticVersion(string: currentVersion)
 
-        guard let packageAsset = latestRelease.packageAsset else {
+        guard latestRelease.packageAsset != nil else {
             // Fallback lead to GitHub page when package is not attached
             if openBrowserOnFallback {
                 NSWorkspace.shared.open(releaseURL)
@@ -429,26 +387,12 @@ public final class AppUpdateService: ObservableObject {
             return .alreadyUpToDate(version: currentVersion, hasPackageAsset: true)
         }
 
-        guard let downloadURL = URL(string: packageAsset.browserDownloadUrl) else {
-            if openBrowserOnFallback {
-                NSWorkspace.shared.open(releaseURL)
-            }
-            return .fallbackToGitHub(url: releaseURL, reason: "Invalid package download URL.")
+        if openBrowserOnFallback {
+            NSWorkspace.shared.open(releaseURL)
         }
-
-        do {
-            let targetSpot = determineAppSpot()
-            try await downloadAndInstall(
-                from: downloadURL,
-                targetAppURL: targetSpot,
-                fallbackURL: releaseURL
-            )
-            return .updatedAndRelaunching(targetURL: targetSpot)
-        } catch {
-            if openBrowserOnFallback {
-                NSWorkspace.shared.open(releaseURL)
-            }
-            return .fallbackToGitHub(url: releaseURL, reason: "Update installation failed: \(error.localizedDescription)")
-        }
+        return .fallbackToGitHub(
+            url: releaseURL,
+            reason: UpdateError.releaseVerificationUnavailable.localizedDescription
+        )
     }
 }

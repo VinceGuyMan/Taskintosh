@@ -416,7 +416,7 @@ public final class EraManagerWindow: NSWindow, NSTableViewDataSource, NSTableVie
                     NSWorkspace.shared.open(url)
                 }
 
-            case .alreadyUpToDate(let version, let hasPackageAsset):
+            case .alreadyUpToDate(let version, _):
                 self.updateStatusLabel.stringValue = "v\(version) (Up to date)"
                 self.updateStatusLabel.textColor = .secondaryLabelColor
                 let alert = NSAlert()
@@ -425,14 +425,8 @@ public final class EraManagerWindow: NSWindow, NSTableViewDataSource, NSTableVie
                 alert.alertStyle = .informational
                 alert.addButton(withTitle: "OK")
                 alert.addButton(withTitle: "Visit GitHub")
-                if hasPackageAsset {
-                    alert.addButton(withTitle: "Reinstall")
-                }
-                let response = alert.runModal()
-                if response == .alertSecondButtonReturn {
+                if alert.runModal() == .alertSecondButtonReturn {
                     NSWorkspace.shared.open(AppUpdateConfig.standard.gitHubReleasesWebURL)
-                } else if response == .alertThirdButtonReturn {
-                    self.startUpdateFlow(forceReinstall: true)
                 }
 
             case .failed(let message):

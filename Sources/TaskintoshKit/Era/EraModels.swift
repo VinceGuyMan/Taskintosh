@@ -217,8 +217,9 @@ public struct EraLayoutConfig: Codable, Equatable {
         paddingVertical = try container.decodeIfPresent(CGFloat.self, forKey: .paddingVertical) ?? 2
         startButtonWidth = try container.decodeIfPresent(CGFloat.self, forKey: .startButtonWidth) ?? 56
         startButtonHeight = try container.decodeIfPresent(CGFloat.self, forKey: .startButtonHeight)
-        taskButtonMinWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMinWidth) ?? 130
         taskButtonMaxWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMaxWidth) ?? 160
+        taskButtonMinWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMinWidth)
+            ?? min(130, taskButtonMaxWidth)
         trayPadding = try container.decodeIfPresent(CGFloat.self, forKey: .trayPadding) ?? 4
         taskbarStyle = try container.decodeIfPresent(TaskbarStyle.self, forKey: .taskbarStyle) ?? .classic
         buttonStyle = try container.decodeIfPresent(TaskButtonStyle.self, forKey: .buttonStyle) ?? .standard
@@ -227,6 +228,29 @@ public struct EraLayoutConfig: Codable, Equatable {
         quickLaunchEnabled = try container.decodeIfPresent(Bool.self, forKey: .quickLaunchEnabled) ?? false
         showDesktopButton = try container.decodeIfPresent(ShowDesktopButton.self, forKey: .showDesktopButton) ?? .none
         overflowStrategy = try container.decodeIfPresent(OverflowStrategy.self, forKey: .overflowStrategy) ?? (buttonStyle == .iconOnly || buttonStyle == .pill ? .iconOnly : .scrollButtons)
+
+        func validate(_ value: CGFloat, in range: ClosedRange<CGFloat>, for key: CodingKeys) throws {
+            guard value.isFinite, range.contains(value) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: key,
+                    in: container,
+                    debugDescription: "Expected a finite value in \(range)."
+                )
+            }
+        }
+
+        try validate(taskbarHeight, in: 16...256, for: .taskbarHeight)
+        try validate(itemSpacing, in: 0...64, for: .itemSpacing)
+        try validate(paddingHorizontal, in: 0...64, for: .paddingHorizontal)
+        try validate(paddingVertical, in: 0...((taskbarHeight - 1) / 2), for: .paddingVertical)
+        try validate(startButtonWidth, in: 1...512, for: .startButtonWidth)
+        if let startButtonHeight {
+            try validate(startButtonHeight, in: 1...taskbarHeight, for: .startButtonHeight)
+        }
+        try validate(taskButtonMaxWidth, in: 1...512, for: .taskButtonMaxWidth)
+        try validate(taskButtonMinWidth, in: 1...taskButtonMaxWidth, for: .taskButtonMinWidth)
+        try validate(trayPadding, in: 0...64, for: .trayPadding)
+        try validate(cornerRadius, in: 0...(taskbarHeight / 2), for: .cornerRadius)
     }
 
     public func taskbarHeight(for preset: TaskbarSizePreset) -> CGFloat {
