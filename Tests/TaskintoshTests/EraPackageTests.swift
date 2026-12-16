@@ -68,6 +68,16 @@ final class EraPackageTests: XCTestCase {
         XCTAssertNil(layout.startButtonHeight)
     }
 
+    func testLayoutDecodingWithOmittedMinimumPreservesCustomLayout() throws {
+        let json = Data(#"{"taskbarHeight":40,"taskButtonMaxWidth":120,"itemSpacing":6}"#.utf8)
+        let layout = try JSONDecoder().decode(EraLayoutConfig.self, from: json)
+
+        XCTAssertEqual(layout.taskbarHeight, 40)
+        XCTAssertEqual(layout.itemSpacing, 6)
+        XCTAssertEqual(layout.taskButtonMinWidth, 120)
+        XCTAssertEqual(layout.taskButtonMaxWidth, 120)
+    }
+
     func testThemeColorHexParsing() {
         let theme = EraVisualTheme(
             backgroundColorHex: "#C0C0C0",

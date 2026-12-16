@@ -217,8 +217,9 @@ public struct EraLayoutConfig: Codable, Equatable {
         paddingVertical = try container.decodeIfPresent(CGFloat.self, forKey: .paddingVertical) ?? 2
         startButtonWidth = try container.decodeIfPresent(CGFloat.self, forKey: .startButtonWidth) ?? 56
         startButtonHeight = try container.decodeIfPresent(CGFloat.self, forKey: .startButtonHeight)
-        taskButtonMinWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMinWidth) ?? 130
         taskButtonMaxWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMaxWidth) ?? 160
+        taskButtonMinWidth = try container.decodeIfPresent(CGFloat.self, forKey: .taskButtonMinWidth)
+            ?? min(130, taskButtonMaxWidth)
         trayPadding = try container.decodeIfPresent(CGFloat.self, forKey: .trayPadding) ?? 4
         taskbarStyle = try container.decodeIfPresent(TaskbarStyle.self, forKey: .taskbarStyle) ?? .classic
         buttonStyle = try container.decodeIfPresent(TaskButtonStyle.self, forKey: .buttonStyle) ?? .standard
